@@ -1,4 +1,7 @@
 import asyncio
+import logging
+from urllib.parse import urlsplit
+
 import aiohttp
 from api.songs.songs import Songs
 from api.albums.albums import Albums
@@ -12,6 +15,9 @@ from api.functions import Functions
 from api.errors import Errors
 from api.discovery.discovery import Discovery
 
+logger = logging.getLogger(__name__)
+
+
 class GaanaPy(Songs, Albums, Artists, Trending, NewReleases, Charts, Playlists, Discovery):
     def __init__(self):
         self.aiohttp = aiohttp.ClientSession(
@@ -22,16 +28,65 @@ class GaanaPy(Songs, Albums, Artists, Trending, NewReleases, Charts, Playlists, 
         self.errors = Errors()
 
     async def _safe_request(self, method: str, url: str, **kwargs) -> dict:
+        # Log only the host and path: query parameters can contain search terms
+        # or Gaana identifiers and are intentionally excluded.
+        parsed_url = urlsplit(url)
+        endpoint = f"{parsed_url.netloc}{parsed_url.path}"
         try:
             if method == "GET":
                 response = await self.aiohttp.get(url, **kwargs)
             else:
                 response = await self.aiohttp.post(url, **kwargs)
+
             if response.status != 200:
+                logger.warning(
+                    "Gaana upstream returned non-200 response: method=%s endpoint=%s status=%s content_type=%s",
+                    method,
+                    endpoint,
+                    response.status,
+                    response.headers.get("Content-Type", "unknown"),
+                )
                 return await self.errors.no_results()
-            result = await response.json()
+
+            try:
+                result = await response.json()
+            except (ValueError, aiohttp.ContentTypeError):
+                logger.exception(
+                    "Gaana upstream returned an unreadable JSON response: method=%s endpoint=%s status=%s content_type=%s",
+                    method,
+                    endpoint,
+                    response.status,
+                    response.headers.get("Content-Type", "unknown"),
+                )
+                return await self.errors.no_results()
+
             if not isinstance(result, dict):
+                logger.warning(
+                    "Gaana upstream returned unexpected JSON type: method=%s endpoint=%s response_type=%s",
+                    method,
+                    endpoint,
+                    type(result).__name__,
+                )
                 return await self.errors.no_results()
             return result
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+        except asyncio.TimeoutError:
+            logger.exception(
+                "Gaana upstream request timed out: method=%s endpoint=%s",
+                method,
+                endpoint,
+            )
+            return await self.errors.no_results()
+        except aiohttp.ClientError:
+            logger.exception(
+                "Gaana upstream network/client error: method=%s endpoint=%s",
+                method,
+                endpoint,
+            )
+            return await self.errors.no_results()
+        except (ValueError, TypeError):
+            logger.exception(
+                "Gaana upstream request/response parsing error: method=%s endpoint=%s",
+                method,
+                endpoint,
+            )
             return await self.errors.no_results()
