@@ -1,0 +1,21 @@
+name: Keep GaanaPy awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Render service
+        run: |
+          url="https://gaanapy-sg.onrender.com/openapi.json"
+          echo "Pinging $url"
+          curl --fail --silent --show-error --max-time 30 "$url" --output /dev/null
+          echo "GaanaPy responded successfully."
