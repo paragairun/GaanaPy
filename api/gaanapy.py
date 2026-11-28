@@ -20,8 +20,22 @@ logger = logging.getLogger(__name__)
 
 class GaanaPy(Songs, Albums, Artists, Trending, NewReleases, Charts, Playlists, Discovery):
     def __init__(self):
+        # Gaana's public web API rejects bare server-to-server requests with
+        # HTTP 403. Send the same basic navigation headers as a normal web
+        # client; this does not bypass authentication or access controls.
         self.aiohttp = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=30)
+            timeout=aiohttp.ClientTimeout(total=30),
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Accept": "application/json, text/plain, */*",
+                "Accept-Language": "en-IN,en;q=0.9,hi;q=0.8",
+                "Origin": "https://gaana.com",
+                "Referer": "https://gaana.com/",
+            },
         )
         self.api_endpoints = endpoints
         self.functions = Functions()
