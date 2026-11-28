@@ -46,7 +46,7 @@ SEO_KEY_BASE_PATTERN = r"^[a-z0-9\-]+$"                        # only lowercase,
 ARTIST_ID_PATTERN = r"^[0-9]+$"                                 # only digits
 LANGUAGE_PATTERN = r"^[a-zA-Z]+(?:\s[a-zA-Z]+)*$"                # letters and single internal spaces,
                                                                   # no leading/trailing/blank-only input
-SEARCH_QUERY_PATTERN = r"^[a-zA-Z0-9\s\-'.&]+$"
+SEARCH_QUERY_PATTERN = r"^[^\x00-\x1F\x7F]+$"  # allow normal punctuation and Unicode; reject control characters
 
 # Custom validator for seokey
 def validate_seokey(
