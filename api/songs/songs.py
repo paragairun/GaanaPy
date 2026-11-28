@@ -1,39 +1,77 @@
 import asyncio
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 class Songs:
     async def search_songs(self, search_query: str, limit: int) -> list:
         endpoints = self.api_endpoints
         errors = self.errors
+        logger.info(
+            "Gaana song search started: query_length=%d limit=%d",
+            len(search_query),
+            limit,
+        )
         result = await self._safe_request("POST", endpoints.search_songs_url + search_query)
         if isinstance(result, dict) and "error" in result:
+            logger.warning("Gaana song search request returned an upstream error")
             return result
+
         track_ids = []
-        gd = (result.get('gr') or [{}])[0].get('gd', [])
-        for i in range(min(limit, len(gd))):
+        groups = result.get('gr') or []
+        gd = (groups[0] if groups and isinstance(groups[0], dict) else {}).get('gd', [])
+        candidate_count = len(gd) if isinstance(gd, list) else 0
+        for i in range(min(limit, candidate_count)):
             seo = gd[i].get('seo') if isinstance(gd[i], dict) else None
             if seo:
                 track_ids.append(seo)
+
+        logger.info(
+            "Gaana song search parsed: groups=%d candidates=%d usable_track_keys=%d",
+            len(groups),
+            candidate_count,
+            len(track_ids),
+        )
         if len(track_ids) == 0:
+            logger.warning("Gaana song search returned no usable track keys")
             return await errors.no_results()
+
         track_info = await self.get_track_info(track_ids)
+        if isinstance(track_info, list):
+            logger.info("Gaana song search completed: formatted_songs=%d", len(track_info))
         return track_info
 
     async def get_track_info(self, track_id: list) -> list:
         endpoints = self.api_endpoints
         errors = self.errors
+        logger.info("Gaana song-detail lookup started: requested_tracks=%d", len(track_id))
         results = await asyncio.gather(*[
             self._safe_request("POST", endpoints.song_details_url + i)
             for i in track_id
         ])
         track_info = []
+        detail_responses = 0
+        tracks_found = 0
         for result in results:
             if isinstance(result, dict) and "error" in result:
                 continue
-            tracks = result.get('tracks')
+            if isinstance(result, dict):
+                detail_responses += 1
+            tracks = result.get('tracks') if isinstance(result, dict) else None
             if not tracks:
                 continue
+            tracks_found += len(tracks)
             track_info.extend(await asyncio.gather(*[self.format_json_songs(t) for t in tracks]))
+
+        logger.info(
+            "Gaana song-detail lookup completed: responses_without_error=%d tracks_found=%d formatted_songs=%d",
+            detail_responses,
+            tracks_found,
+            len(track_info),
+        )
         if len(track_info) == 0:
+            logger.warning("Gaana song-detail lookup produced no formatted songs")
             return await errors.no_results()
         return track_info
 
@@ -44,6 +82,7 @@ class Songs:
 
         seokey = results.get('seokey')
         if not seokey:
+            logger.warning("Gaana song detail omitted a track key")
             return await errors.invalid_seokey()
 
         data['seokey'] = seokey
@@ -95,6 +134,10 @@ class Songs:
             medium = results.get('urls', {}).get('medium', {})
             if medium.get('message'):
                 base_url = await functions.decryptLink(medium['message'])
+                if not base_url:
+                    logger.warning(
+                        "Gaana stream URL decryption returned empty result for a track"
+                    )
                 data['stream_urls']['urls']['very_high_quality'] = (
                     base_url.replace("64.mp4", "320.mp4") if base_url else ""
                 )
@@ -106,6 +149,7 @@ class Songs:
                     base_url.replace("64.mp4", "16.mp4") if base_url else ""
                 )
             else:
+                logger.warning("Gaana song detail omitted its encrypted medium stream URL")
                 raise KeyError
         except (KeyError, AttributeError):
             data['stream_urls']['urls']['very_high_quality'] = ""
